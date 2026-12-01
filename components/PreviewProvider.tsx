@@ -4,9 +4,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import Link from 'next/link';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { ExternalLink, Loader2, X } from 'lucide-react';
+import LivePreview, { type PreviewPayload } from '@/components/editor/LivePreview';
+import PhoneFrame from './PhoneFrame';
 import { demoUrl, startWithTemplateUrl } from '@/lib/config';
+import { loadEditorSchema } from '@/lib/events';
+import { sampleValues, templateTheme, toPreviewData, withEffectDefaults } from '@/lib/fields';
 import { typeLabel, type TemplateCardData } from '@/lib/templates';
-import PhoneFrame, { ScaledIframe } from './PhoneFrame';
 
 const PreviewContext = createContext<(template: TemplateCardData) => void>(() => {});
 
@@ -15,7 +18,8 @@ export function usePreview() {
 }
 
 function PreviewModal({ template, onClose }: { template: TemplateCardData; onClose: () => void }) {
-  const [loading, setLoading] = useState(true);
+  const [payload, setPayload] = useState<PreviewPayload | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -27,6 +31,34 @@ function PreviewModal({ template, onClose }: { template: TemplateCardData; onClo
       window.removeEventListener('keydown', onKey);
     };
   }, [onClose]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPayload(null);
+    setError(null);
+
+    (async () => {
+      const schema = await loadEditorSchema(template.slug);
+      if (cancelled) return;
+      if (!schema?.schema) {
+        setError('Không tải được dữ liệu mẫu thiệp.');
+        return;
+      }
+      const sample = sampleValues(schema.schema);
+      const theme = withEffectDefaults(templateTheme(schema.schema));
+      setPayload({
+        templateId: template.slug,
+        title: schema.title || template.name,
+        data: toPreviewData(sample, schema.schema, theme),
+      });
+    })().catch(() => {
+      if (!cancelled) setError('Không tải được dữ liệu mẫu thiệp.');
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [template.slug, template.name]);
 
   return (
     <motion.div
@@ -48,12 +80,17 @@ function PreviewModal({ template, onClose }: { template: TemplateCardData; onClo
         onClick={(e) => e.stopPropagation()}
       >
         <PhoneFrame className="h-[min(78vh,760px)] shrink-0">
-          <ScaledIframe src={demoUrl(template.slug)} title={template.name} onLoad={() => setLoading(false)} />
-          {loading ? (
-            <div className="absolute inset-0 grid place-items-center bg-cream">
-              <Loader2 className="animate-spin text-wine-500" />
+          {payload ? (
+            <LivePreview payload={payload} />
+          ) : (
+            <div className="absolute inset-0 grid place-items-center bg-cream px-6 text-center">
+              {error ? (
+                <p className="text-sm text-wine-700">{error}</p>
+              ) : (
+                <Loader2 className="animate-spin text-wine-500" />
+              )}
             </div>
-          ) : null}
+          )}
         </PhoneFrame>
 
         <div className="hidden max-w-xs text-white md:block">
